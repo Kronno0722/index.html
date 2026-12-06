@@ -866,6 +866,38 @@
       loadFiles();
     };
 
+    function readFileWithReader(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(new Blob([reader.result], { type: file.type || "application/octet-stream" }));
+        reader.onerror = () => reject(reader.error || new Error("No se pudo leer el archivo con FileReader."));
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    async function sendUpload(file, payloadPart) {
+      const meta = {
+        name: file.name,
+        mimeType: file.type || "application/octet-stream"
+      };
+      const form = new FormData();
+      form.append(
+        "metadata",
+        new Blob([JSON.stringify(meta)], { type: "application/json" }),
+        "metadata.json"
+      );
+      form.append("file", payloadPart, file.name);
+
+      return fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: form
+        }
+      );
+    }
+
     $("dropzone").onclick = () => $("fileInput").click();
     $("fileInput").onchange = async (e) => {
       const file = e.target.files?.[0];
@@ -881,30 +913,13 @@
       $("uploadStatus").textContent = `Subiendo ${file.name}...`;
 
       try {
-        const meta = {
-          name: file.name,
-          mimeType: file.type || "application/octet-stream"
-        };
-        const form = new FormData();
-        form.append(
-          "metadata",
-          new Blob([JSON.stringify(meta)], { type: "application/json" }),
-          "metadata.json"
-        );
-        form.append(
-          "file",
-          new Blob([await file.arrayBuffer()], { type: file.type || "application/octet-stream" }),
-          file.name
-        );
-
-        const res = await fetch(
-          "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${accessToken}` },
-            body: form
-          }
-        );
+        let res;
+        try {
+          res = await sendUpload(file, file);
+        } catch (_) {
+          const fallbackBlob = await readFileWithReader(file);
+          res = await sendUpload(file, fallbackBlob);
+        }
 
         const data = await res.json().catch(() => ({}));
 
@@ -919,7 +934,7 @@
           showBanner(msg, true);
         }
       } catch (err) {
-        const msg = `Error al subir: ${err.message}`;
+        const msg = `Chrome bloqueó la lectura del archivo (${err.message}). Probá elegirlo desde Descargas o Archivos locales.`;
         $("uploadStatus").textContent = msg;
         showBanner(msg, true);
       } finally {
