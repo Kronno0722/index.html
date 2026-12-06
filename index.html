@@ -196,6 +196,26 @@
 
     .hero-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 
+    .quota-bar {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      margin: 10px 0 8px;
+      border: 1px solid var(--border);
+    }
+
+    .quota-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.35s ease;
+    }
+
+    .quota-fill.warn { background: #f59e0b; }
+    .quota-fill.full { background: var(--danger); }
+
     .stats {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
@@ -210,7 +230,7 @@
     }
 
     .stat .label { font-size: 0.76rem; color: var(--muted); }
-    .stat .val { font-size: 1.2rem; font-weight: 700; margin-top: 3px; }
+    .stat .val { font-size: 1.15rem; font-weight: 700; margin-top: 3px; }
 
     .toolbar {
       display: flex;
@@ -225,7 +245,7 @@
       border: 1px solid var(--border);
       border-radius: 11px;
       padding: 9px 12px;
-      flex: 1 1 160px;
+      flex: 1 1 150px;
     }
 
     .file-list { display: flex; flex-direction: column; gap: 8px; }
@@ -379,6 +399,15 @@
 
     <!-- Pestaña 0: Inicio -->
     <section id="view-home" class="view active">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px;">
+          <strong>Almacenamiento de Drive</strong>
+          <span id="quotaPct" class="file-sub">0%</span>
+        </div>
+        <div class="quota-bar"><div id="quotaFill" class="quota-fill"></div></div>
+        <p id="quotaText" class="file-sub">Conecta tu cuenta para ver espacio usado y disponible.</p>
+      </div>
+
       <div class="card hero">
         <h1>Menu principal</h1>
         <p>Desliza horizontalmente o toca la barra inferior para cambiar de sección.</p>
@@ -391,7 +420,7 @@
 
       <div class="stats">
         <div class="stat">
-          <div class="label">Archivos activos</div>
+          <div class="label">Archivos listados</div>
           <div class="val" id="statCount">0</div>
         </div>
         <div class="stat">
@@ -405,8 +434,13 @@
     <section id="view-files" class="view">
       <div class="toolbar">
         <input id="searchInput" type="search" placeholder="Buscar por nombre..." />
+        <select id="ownerFilter">
+          <option value="all">Todos los archivos</option>
+          <option value="mine">Solo míos (ocupan mi espacio)</option>
+          <option value="shared">Compartidos conmigo</option>
+        </select>
         <select id="typeFilter">
-          <option value="all">Todos</option>
+          <option value="all">Todos los tipos</option>
           <option value="apk">.apk</option>
           <option value="pdf">.pdf</option>
           <option value="zip">.zip / .rar</option>
@@ -453,6 +487,13 @@
 
     const $ = (id) => document.getElementById(id);
 
+    function formatBytes(bytes) {
+      const n = Number(bytes || 0);
+      if (!n) return "0 MB";
+      if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+      return `${(n / 1048576).toFixed(2)} MB`;
+    }
+
     function showBanner(msg, isError = false) {
       const el = $("statusBanner");
       if (!msg) {
@@ -465,7 +506,6 @@
       el.classList.remove("hidden");
     }
 
-    // Tema
     const savedTheme = localStorage.getItem("dh_theme") || "dark";
     document.documentElement.setAttribute("data-theme", savedTheme);
     $("btnTheme").onclick = () => {
@@ -474,7 +514,6 @@
       localStorage.setItem("dh_theme", next);
     };
 
-    // Cambio de pestaña
     function switchTab(index, direction = null) {
       const clamped = Math.max(0, Math.min(TABS.length - 1, index));
       const moveDir = direction ?? (clamped >= currentTabIndex ? 1 : -1);
@@ -493,6 +532,7 @@
 
       $("view-" + tabName).classList.add("active");
       if (tabName === "files") loadFiles();
+      if (tabName === "home" && accessToken) loadQuota();
     }
 
     document.querySelectorAll(".dock-btn").forEach((btn) => {
@@ -513,7 +553,6 @@
       switchTab(1, 1);
     };
 
-    // Gestos táctiles
     let touchStartX = 0;
     let touchStartY = 0;
     const swipeArea = $("swipeArea");
@@ -550,7 +589,6 @@
       if (accessToken) loadFiles();
     };
 
-    // OAuth
     const activeClientId = () => (localStorage.getItem("dh_client_id") || DEFAULT_CLIENT_ID).trim();
     $("clientIdInput").value = activeClientId();
     $("btnConfig").onclick = () => $("configCard").classList.toggle("hidden");
@@ -571,6 +609,7 @@
           $("connBadge").classList.add("ok");
           $("statSession").textContent = "Activa";
           $("configCard").classList.add("hidden");
+          loadQuota();
           loadFiles();
         }
       });
@@ -608,6 +647,34 @@
       }, 200);
     });
 
+    async function loadQuota() {
+      if (!accessToken) return;
+      const res = await fetch(
+        "https://www.googleapis.com/drive/v3/about?fields=storageQuota",
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const q = data.storageQuota || {};
+      const usage = Number(q.usage || 0);
+      const trashBytes = Number(q.usageInTrash || 0);
+      const limit = Number(q.limit || 0);
+
+      if (limit > 0) {
+        const pct = Math.min(100, (usage / limit) * 100);
+        $("quotaPct").textContent = `${pct.toFixed(1)}%`;
+        const fill = $("quotaFill");
+        fill.style.width = `${pct}%`;
+        fill.classList.remove("warn", "full");
+        if (pct >= 90) fill.classList.add("full");
+        else if (pct >= 75) fill.classList.add("warn");
+        $("quotaText").textContent = `${formatBytes(usage)} usados de ${formatBytes(limit)} · Papelera: ${formatBytes(trashBytes)}`;
+      } else {
+        $("quotaPct").textContent = "Sin límite";
+        $("quotaText").textContent = `${formatBytes(usage)} usados · Papelera: ${formatBytes(trashBytes)}`;
+      }
+    }
+
     async function loadFiles() {
       if (!accessToken) {
         $("fileList").innerHTML = '<div class="card">Toca <b>Conectado / Conectar</b> arriba para autorizar tu Drive.</div>';
@@ -616,7 +683,7 @@
       $("fileList").innerHTML = `<div class="card">Cargando ${trashMode ? "papelera" : "archivos"}...</div>`;
       const q = encodeURIComponent(`trashed = ${trashMode ? "true" : "false"}`);
       const res = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=60&fields=files(id,name,mimeType,size,webViewLink,trashed)`,
+        `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=80&fields=files(id,name,mimeType,size,webViewLink,trashed,ownedByMe,quotaBytesUsed)`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
       const data = await res.json();
@@ -644,10 +711,11 @@
       });
       if (res.ok) {
         showBanner(trashed ? "Movido a la papelera." : "Restaurado de la papelera.");
+        loadQuota();
         loadFiles();
       } else {
         const err = await res.json().catch(() => ({}));
-        showBanner(err.error?.message || "No se pudo mover a papelera (revisa permisos del archivo).", true);
+        showBanner(err.error?.message || "No se pudo mover a papelera (probablemente el archivo no es tuyo).", true);
       }
     };
 
@@ -659,7 +727,8 @@
         headers: { Authorization: `Bearer ${accessToken}` }
       });
       if (res.ok || res.status === 204) {
-        showBanner(`"${name}" eliminado definitivamente.`);
+        showBanner(`"${name}" eliminado definitivamente. Espacio actualizado.`);
+        loadQuota();
         loadFiles();
       } else {
         const err = await res.json().catch(() => ({}));
@@ -675,7 +744,8 @@
         headers: { Authorization: `Bearer ${accessToken}` }
       });
       if (res.ok || res.status === 204) {
-        showBanner("Papelera vaciada.");
+        showBanner("Papelera vaciada. Espacio liberado.");
+        loadQuota();
         loadFiles();
       } else {
         const err = await res.json().catch(() => ({}));
@@ -710,10 +780,13 @@
 
     function renderFiles() {
       const term = $("searchInput").value.toLowerCase().trim();
+      const owner = $("ownerFilter").value;
       const filter = $("typeFilter").value;
 
       const filtered = filesCache.filter((f) => {
         if (!f.name.toLowerCase().includes(term)) return false;
+        if (owner === "mine" && f.ownedByMe === false) return false;
+        if (owner === "shared" && f.ownedByMe !== false) return false;
         if (filter === "apk") return f.name.toLowerCase().endsWith(".apk");
         if (filter === "pdf") return f.name.toLowerCase().endsWith(".pdf");
         if (filter === "zip") return /\.(zip|rar|7z)$/i.test(f.name);
@@ -728,7 +801,8 @@
 
       $("fileList").innerHTML = filtered
         .map((f, idx) => {
-          const sizeLabel = f.size ? `${(Number(f.size) / 1048576).toFixed(2)} MB` : "Carpeta";
+          const sizeLabel = f.size ? formatBytes(f.size) : "Carpeta";
+          const ownerTag = f.ownedByMe === false ? "Compartido" : "Tuyo";
           const safeName = f.name.replace(/"/g, "&quot;");
           const openBtn = f.webViewLink
             ? `<a href="${f.webViewLink}" target="_blank" rel="noopener"><button class="sm">Abrir</button></a>`
@@ -747,7 +821,7 @@
             <div class="file-row">
               <div class="file-meta">
                 <div class="file-name">${f.name}</div>
-                <div class="file-sub">${sizeLabel}${trashMode ? " · En papelera" : ""}</div>
+                <div class="file-sub">${sizeLabel} · ${ownerTag}${trashMode ? " · En papelera" : ""}</div>
               </div>
               <div class="file-actions">
                 ${openBtn}
@@ -766,8 +840,12 @@
     };
 
     $("searchInput").oninput = renderFiles;
+    $("ownerFilter").onchange = renderFiles;
     $("typeFilter").onchange = renderFiles;
-    $("btnRefresh").onclick = loadFiles;
+    $("btnRefresh").onclick = () => {
+      loadQuota();
+      loadFiles();
+    };
 
     $("dropzone").onclick = () => $("fileInput").click();
     $("fileInput").onchange = async (e) => {
@@ -791,6 +869,7 @@
 
       if (res.ok) {
         $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
+        loadQuota();
         loadFiles();
       } else {
         $("uploadStatus").textContent = "Error al subir el archivo.";
