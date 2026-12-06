@@ -267,7 +267,7 @@
   <header class="topbar">
     <div class="brand">
       <span>Drive Hub</span>
-      <span id="connBadge" class="status-pill">Desconectado</span>
+      <span id="connBadge" class="status-pill">Conectando...</span>
     </div>
     <div class="icon-actions">
       <button class="ghost" id="btnTheme" title="Cambiar tema">Tema</button>
@@ -276,13 +276,13 @@
   </header>
 
   <main class="container">
-    <!-- Panel oculto de configuración: se muestra si no hay sesión o al tocar Ajustes -->
-    <section id="configCard" class="card auth-box">
+    <!-- Panel oculto por defecto: solo se abre al tocar Ajustes -->
+    <section id="configCard" class="card auth-box hidden">
       <strong>Credencial OAuth (Client ID)</strong>
       <input id="clientIdInput" type="text" placeholder="xxxxx.apps.googleusercontent.com" />
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="primary" id="btnSaveClient">Guardar y conectar</button>
-        <button id="btnClearClient" class="danger">Borrar ID</button>
+        <button id="btnResetDefault">Restaurar por defecto</button>
       </div>
     </section>
 
@@ -294,7 +294,7 @@
           <p>Envía, busca y descarga archivos entre tu celular y tu PC.</p>
         </div>
         <div style="display:flex; gap:8px;">
-          <button class="primary" id="btnQuickUpload">Subir archivo</button>
+          <button class="primary" id="btnConnectNow">Conectar Drive</button>
           <button id="btnGoFiles">Ver archivos</button>
         </div>
       </div>
@@ -306,7 +306,7 @@
         </div>
         <div class="stat">
           <div class="label">Estado de sesión</div>
-          <div class="val" id="statSession" style="font-size:1rem;">Sin conectar</div>
+          <div class="val" id="statSession" style="font-size:1rem;">Esperando</div>
         </div>
       </div>
     </section>
@@ -347,6 +347,7 @@
   </nav>
 
   <script>
+    const DEFAULT_CLIENT_ID = "858066481749-0ki6kv7015h1p01bg67juj740v4nfv52.apps.googleusercontent.com";
     const SCOPE = "https://www.googleapis.com/auth/drive";
     let tokenClient = null;
     let accessToken = null;
@@ -375,61 +376,64 @@
     });
 
     $("btnGoFiles").onclick = () => document.querySelector('.nav-btn[data-tab="files"]').click();
-    $("btnQuickUpload").onclick = () => document.querySelector('.nav-btn[data-tab="upload"]').click();
 
-    // Client ID
-    const savedId = localStorage.getItem("dh_client_id") || "";
-    $("clientIdInput").value = savedId;
+    // Client ID fijo por defecto (se puede sobrescribir desde Ajustes si se desea)
+    const activeClientId = () => (localStorage.getItem("dh_client_id") || DEFAULT_CLIENT_ID).trim();
+    $("clientIdInput").value = activeClientId();
 
     $("btnConfig").onclick = () => $("configCard").classList.toggle("hidden");
 
-    function initAuth(clientId, promptMode = "") {
-      if (!clientId || !window.google?.accounts?.oauth2) return;
-      tokenClient = google.accounts.oauth2.initTokenClient({
+    function buildTokenClient(clientId) {
+      return google.accounts.oauth2.initTokenClient({
         client_id: clientId,
         scope: SCOPE,
         callback: (resp) => {
           if (resp.error) {
-            $("statSession").textContent = "Error auth";
+            $("connBadge").textContent = "Conectar";
+            $("statSession").textContent = "Requiere acceso";
             return;
           }
           accessToken = resp.access_token;
           $("connBadge").textContent = "Conectado";
           $("connBadge").classList.add("ok");
           $("statSession").textContent = "Activa";
+          $("btnConnectNow").textContent = "Subir archivo";
+          $("btnConnectNow").onclick = () => document.querySelector('.nav-btn[data-tab="upload"]').click();
           $("configCard").classList.add("hidden");
           loadFiles();
         }
       });
-      if (promptMode !== null) tokenClient.requestAccessToken({ prompt: promptMode });
     }
 
+    function requestAuth(interactive = true) {
+      const id = activeClientId();
+      if (!id || !window.google?.accounts?.oauth2) return;
+      tokenClient = buildTokenClient(id);
+      // En carga automática usamos prompt:"none" para evitar ventanas innecesarias
+      tokenClient.requestAccessToken({ prompt: interactive ? "" : "none" });
+    }
+
+    $("btnConnectNow").onclick = () => requestAuth(true);
+
     $("btnSaveClient").onclick = () => {
-      const id = $("clientIdInput").value.trim();
-      if (!id) return;
+      const id = $("clientIdInput").value.trim() || DEFAULT_CLIENT_ID;
       localStorage.setItem("dh_client_id", id);
-      initAuth(id, "");
+      requestAuth(true);
     };
 
-    $("btnClearClient").onclick = () => {
+    $("btnResetDefault").onclick = () => {
       localStorage.removeItem("dh_client_id");
-      $("clientIdInput").value = "";
-      accessToken = null;
-      $("connBadge").textContent = "Desconectado";
-      $("connBadge").classList.remove("ok");
-      $("statSession").textContent = "Sin conectar";
-      $("configCard").classList.remove("hidden");
+      $("clientIdInput").value = DEFAULT_CLIENT_ID;
+      requestAuth(true);
     };
 
     window.addEventListener("load", () => {
-      if (savedId) {
-        const timer = setInterval(() => {
-          if (window.google?.accounts?.oauth2) {
-            clearInterval(timer);
-            initAuth(savedId, "");
-          }
-        }, 200);
-      }
+      const timer = setInterval(() => {
+        if (window.google?.accounts?.oauth2) {
+          clearInterval(timer);
+          requestAuth(false);
+        }
+      }, 200);
     });
 
     async function loadFiles() {
@@ -490,7 +494,7 @@
       const file = e.target.files[0];
       if (!file) return;
       if (!accessToken) {
-        $("uploadStatus").textContent = "Conecta primero tu cuenta de Google.";
+        $("uploadStatus").textContent = "Toca Conectar Drive primero.";
         return;
       }
       $("uploadStatus").textContent = `Subiendo ${file.name}...`;
