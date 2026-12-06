@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Drive Hub — PC & Android</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #f3fbfc;
+      --surface: #ffffff;
+      --surface-soft: #e6f6f7;
+      --ink: #172a2e;
+      --muted: #5f7b80;
+      --aqua: #47c1c7;
+      --aqua-dark: #2c9ea4;
+      --pill-slate: #394856;
+      --border: #d7ecee;
+      --danger: #e5484d;
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --radius-pill: 999px;
+      --banner-img: none;
+    }
+
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+
+    body {
+      margin: 0;
+      background: linear-gradient(180deg, #eaf8f9 0%, var(--bg) 55%, #f7fcfd 100%);
+      color: var(--ink);
+      min-height: 100vh;
+      padding-bottom: 84px;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 18px 20px;
+    }
+
+    /* Topbar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .icon-sq {
+      width: 40px;
+      height: 40px;
+      border-radius: 13px;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 1.1rem;
+      border: none;
+      cursor: pointer;
+    }
+
+    .icon-sq.dark { background: var(--pill-slate); color: #fff; }
+    .icon-sq.aqua { background: var(--aqua); color: #fff; }
+
+    .nav-tabs {
+      display: flex;
+      gap: 22px;
+      font-weight: 600;
+      font-size: 0.98rem;
+    }
+
+    .nav-tab {
+      background: none;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 6px 2px;
+      position: relative;
+      font-weight: 600;
+    }
+
+    .nav-tab.active { color: var(--ink); }
+
+    .nav-tab.active::after {
+      content: "";
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 2.5px;
+      border-radius: 99px;
+      background: var(--ink);
+    }
+
+    .auth-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      border: none;
+      border-radius: var(--radius-pill);
+      padding: 9px 16px;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: transform .12s ease, opacity .15s ease;
+    }
+
+    .btn:active { transform: scale(0.97); }
+    .btn-outline {
+      background: #fff;
+      color: var(--ink);
+      border: 1.5px solid var(--ink);
+    }
+    .btn-aqua {
+      background: var(--aqua);
+      color: #fff;
+    }
+    .btn-soft {
+      background: var(--surface-soft);
+      color: var(--ink);
+      border: 1px solid var(--border);
+    }
+    .btn-danger {
+      background: #fff1f2;
+      color: var(--danger);
+      border: 1px solid #fecdd3;
+    }
+
+    /* Hero Banner */
+    .hero {
+      position: relative;
+      overflow: hidden;
+      border-radius: var(--radius-lg);
+      background:
+        var(--banner-img) right center / cover no-repeat,
+        linear-gradient(115deg, #8be0e2 0%, #56c2c7 58%, #3aaab0 100%);
+      padding: 26px 28px;
+      color: #102428;
+      box-shadow: 0 10px 28px rgba(44, 158, 164, 0.14);
+      margin-bottom: 18px;
+    }
+
+    .hero-blob {
+      position: absolute;
+      left: -40px;
+      bottom: -60px;
+      width: 240px;
+      height: 170px;
+      background: rgba(255, 255, 255, 0.35);
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    .hero-content { position: relative; z-index: 1; max-width: 560px; }
+    .hero h2 { margin: 0 0 6px; font-size: 1.65rem; font-weight: 800; }
+    .hero p { margin: 0 0 14px; font-size: 0.92rem; color: #163338; line-height: 1.4; }
+    .hero-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+    /* Client ID Setup Box */
+    .config-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      margin-bottom: 16px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      box-shadow: 0 6px 20px rgba(23, 42, 46, 0.04);
+    }
+
+    .config-bar input {
+      flex: 1;
+      min-width: 220px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      padding: 9px 15px;
+      font-size: 0.88rem;
+      color: var(--ink);
+      outline: none;
+    }
+
+    /* Main Grid (PC) */
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      box-shadow: 0 6px 20px rgba(23, 42, 46, 0.04);
+    }
+
+    .panel-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 1.02rem;
+      margin: 0 0 14px;
+    }
+
+    /* Dropzone */
+    .dropzone {
+      border: 2px dashed #9fdcdf;
+      background: var(--surface-soft);
+      border-radius: var(--radius-md);
+      padding: 20px 14px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    .dropzone.dragover {
+      border-color: var(--aqua-dark);
+      background: #d6f3f5;
+    }
+
+    /* Search & Quick Pills */
+    .search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      padding: 8px 14px;
+      margin-bottom: 12px;
+    }
+    .search-box input {
+      border: none;
+      background: transparent;
+      outline: none;
+      width: 100%;
+      font-size: 0.9rem;
+      color: var(--ink);
+    }
+
+    .pill-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .pill-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 14px;
+      border-radius: var(--radius-pill);
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      text-align: left;
+    }
+    .pill-item.p1 { background: #8be0e2; color: #123035; }
+    .pill-item.p2 { background: #47c1c7; color: #ffffff; }
+    .pill-item.p3 { background: #394856; color: #ffffff; }
+    .pill-item.p4 { background: #eef6f7; color: var(--ink); border: 1px solid var(--border); }
+
+    /* Files section */
+    .files-section { margin-top: 20px; }
+
+    .file-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 12px;
+    }
+
+    .file-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .file-name {
+      font-weight: 700;
+      font-size: 0.93rem;
+      word-break: break-word;
+    }
+
+    .file-meta {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .file-btns {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+    #status {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Android Bottom Bar */
+    .android-bar {
+      display: none;
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      padding: 8px 14px;
+      justify-content: space-around;
+      align-items: center;
+      box-shadow: 0 10px 25px rgba(23, 42, 46, 0.14);
+      z-index: 50;
+    }
+
+    @media (max-width: 860px) {
+      .dashboard-grid { grid-template-columns: 1fr; }
+      .nav-tabs { display: none; }
+      .android-bar { display: flex; }
+    }
+
+    body.force-android .container { max-width: 440px; }
+    body.force-android .dashboard-grid { grid-template-columns: 1fr; }
+    body.force-android .nav-tabs { display: none; }
+    body.force-android .android-bar { display: flex; }
+
+    body.force-pc .android-bar { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Barra superior -->
+    <header class="topbar">
+      <div class="brand-group">
+        <button class="icon-sq dark" title="Cambiar vista" onclick="cycleLayoutMode()">📱</button>
+        <button class="icon-sq aqua" title="Subir archivo" onclick="triggerUpload()">＋</button>
+        <span style="font-weight:800; font-size:1.05rem;">Drive Hub</span>
+      </div>
+
+      <nav class="nav-tabs">
+        <button class="nav-tab active" data-filter="all" onclick="setFilter('all', this)">Archivos</button>
+        <button class="nav-tab" data-filter="images" onclick="setFilter('images', this)">Imágenes</button>
+        <button class="nav-tab" data-filter="docs" onclick="setFilter('docs', this)">Documentos</button>
+      </nav>
+
+      <div class="auth-controls">
+        <button id="btnViewMode" class="btn btn-soft" onclick="cycleLayoutMode()">Vista: Auto</button>
+        <button id="btnRefresh" class="btn btn-soft hidden" onclick="listFiles()">Actualizar</button>
+        <button id="btnAuth" class="btn btn-aqua" onclick="handleAuth()">Conectar Drive</button>
+      </div>
+    </header>
+
+    <!-- Banner -->
+    <section class="hero">
+      <div class="hero-blob"></div>
+      <div class="hero-content">
+        <h2>Transferencia Rápida</h2>
+        <p>Envía, descarga y administra tus archivos de Google Drive entre tu PC y tu celular desde un solo lugar.</p>
+        <div class="hero-actions">
+          <button class="btn btn-outline" onclick="triggerUpload()">Subir archivo ahora</button>
+          <span id="viewBadge" style="font-size:0.82rem; font-weight:600;">Modo: Automático</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Input Client ID + localStorage -->
+    <div class="config-bar">
+      <span style="font-size:0.86rem; font-weight:700;">🔑 Client ID:</span>
+      <input
+        type="text"
+        id="clientIdInput"
+        placeholder="Pega aquí tu Client ID (...apps.googleusercontent.com)"
+      />
+      <button class="btn btn-aqua" onclick="saveClientId()">Guardar</button>
+      <button class="btn btn-soft" onclick="clearClientId()">Borrar</button>
+    </div>
+
+    <div id="status">Pega o guarda tu Client ID y toca "Conectar Drive".</div>
+
+    <!-- Paneles -->
+    <div id="mainUI" class="hidden">
+      <div class="dashboard-grid">
+        <div class="panel">
+          <div class="panel-title"><span>Enviar a Drive</span><span>☁️</span></div>
+          <div class="dropzone" id="dropzone" onclick="triggerUpload()">
+            <div style="font-weight:700; margin-bottom:4px;">Toca o arrastra archivos</div>
+            <div style="font-size:0.82rem; color:var(--muted);">Disponibles al instante en tus otros equipos</div>
+          </div>
+          <input type="file" id="fileInput" multiple class="hidden" onchange="uploadFiles(this.files)" />
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span>Buscar</span><span>🔎</span></div>
+          <div class="search-box">
+            <span>🔍</span>
+            <input type="text" id="searchInput" placeholder="Filtrar por nombre..." oninput="applyFilters()" />
+          </div>
+          <div class="pill-stack">
+            <button class="pill-item p1" onclick="quickSearch('apk')">📦 Instaladores (.apk)</button>
+            <button class="pill-item p2" onclick="quickSearch('pdf')">📄 Documentos (.pdf)</button>
+            <button class="pill-item p3" onclick="quickSearch('zip')">🗜️ Comprimidos (.zip)</button>
+            <button class="pill-item p4" onclick="quickSearch('')">✨ Ver todos</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span>Estado</span><span>⚡</span></div>
+          <div class="pill-stack">
+            <div class="pill-item p4"><span>Archivos cargados</span><strong id="statCount">0</strong></div>
+            <div class="pill-item p4"><span>Sesión</span><strong id="statSession">Inactiva</strong></div>
+            <div class="pill-item p4"><span>Borrado</span><strong>Papelera</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <section class="files-section">
+        <div class="panel-title"><span>Tus archivos</span><span id="countLabel">0 items</span></div>
+        <div class="file-cards" id="fileList"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Barra inferior estilo Android -->
+  <div class="android-bar">
+    <button class="btn btn-soft" onclick="listFiles()">📂 Inicio</button>
+    <button class="btn btn-aqua" onclick="triggerUpload()">＋ Subir</button>
+    <button class="btn btn-soft" onclick="document.getElementById('searchInput')?.focus()">🔍 Buscar</button>
+  </div>
+
+  <script>
+    const STORAGE_CLIENT_ID_KEY = 'gdrive_client_id';
+    const SCOPES = 'https://www.googleapis.com/auth/drive';
+
+    let tokenClient = null;
+    let accessToken = null;
+    let allFiles = [];
+    let currentCategory = 'all';
+    let layoutMode = 'auto';
+
+    function getClientId() {
+      return (localStorage.getItem(STORAGE_CLIENT_ID_KEY) || '').trim();
+    }
+
+    function initTokenClient() {
+      const clientId = getClientId();
+      if (!clientId) {
+        tokenClient = null;
+        return false;
+      }
+      if (!window.google?.accounts?.oauth2) {
+        setStatus('Cargando librería de Google...');
+        return false;
+      }
+      tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SCOPES,
+        callback: (res) => {
+          if (res.access_token) {
+            accessToken = res.access_token;
+            saveToken(accessToken, res.expires_in);
+            onConnected();
+          } else {
+            setStatus('No se obtuvo token de acceso.');
+          }
+        }
+      });
+      return true;
+    }
+
+    function saveClientId() {
+      const input = document.getElementById('clientIdInput');
+      const val = (input.value || '').trim();
+      if (!val) {
+        setStatus('Escribe o pega un Client ID antes de guardar.');
+        return;
+      }
+      localStorage.setItem(STORAGE_CLIENT_ID_KEY, val);
+      accessToken = null;
+      localStorage.removeItem('gdrive_token');
+      localStorage.removeItem('gdrive_exp');
+      if (initTokenClient()) {
+        setStatus('Client ID guardado en localStorage. Ahora toca "Conectar Drive".');
+      }
+    }
+
+    function clearClientId() {
+      localStorage.removeItem(STORAGE_CLIENT_ID_KEY);
+      localStorage.removeItem('gdrive_token');
+      localStorage.removeItem('gdrive_exp');
+      document.getElementById('clientIdInput').value = '';
+      tokenClient = null;
+      accessToken = null;
+      document.getElementById('mainUI').classList.add('hidden');
+      document.getElementById('btnRefresh').classList.add('hidden');
+      document.getElementById('btnAuth').textContent = 'Conectar Drive';
+      setStatus('Client ID borrado de este navegador.');
+    }
+
+    function saveToken(token, expiresInSec) {
+      const expiresAt = Date.now() + ((expiresInSec || 3600) - 60) * 1000;
+      localStorage.setItem('gdrive_token', token);
+      localStorage.setItem('gdrive_exp', String(expiresAt));
+    }
+
+    function loadSavedToken() {
+      const token = localStorage.getItem('gdrive_token');
+      const exp = Number(localStorage.getItem('gdrive_exp') || 0);
+      if (token && Date.now() < exp) return token;
+      localStorage.removeItem('gdrive_token');
+      localStorage.removeItem('gdrive_exp');
+      return null;
+    }
+
+    window.addEventListener('load', () => {
+      const savedId = getClientId();
+      if (savedId) {
+        document.getElementById('clientIdInput').value = savedId;
+        initTokenClient();
+        const savedToken = loadSavedToken();
+        if (savedToken) {
+          accessToken = savedToken;
+          onConnected();
+        } else {
+          setStatus('Client ID cargado. Toca "Conectar Drive" para iniciar sesión.');
+        }
+      }
+    });
+
+    function onConnected() {
+      document.getElementById('btnAuth').textContent = 'Conectado';
+      document.getElementById('btnRefresh').classList.remove('hidden');
+      document.getElementById('mainUI').classList.remove('hidden');
+      document.getElementById('statSession').textContent = 'Guardada (1h)';
+      listFiles();
+    }
+
+    function handleAuth() {
+      const currentInputVal = (document.getElementById('clientIdInput').value || '').trim();
+      if (!getClientId() && currentInputVal) {
+        localStorage.setItem(STORAGE_CLIENT_ID_KEY, currentInputVal);
+      }
+      if (!getClientId()) {
+        setStatus('Primero pega y guarda tu Client ID.');
+        return;
+      }
+      if (!tokenClient && !initTokenClient()) {
+        setStatus('Revisa que tu Client ID sea válido y que Google haya cargado.');
+        return;
+      }
+      tokenClient.requestAccessToken({ prompt: accessToken ? '' : 'consent' });
+    }
+
+    function triggerUpload() {
+      if (!accessToken) return handleAuth();
+      document.getElementById('fileInput').click();
+    }
+
+    function setStatus(msg) {
+      document.getElementById('status').textContent = msg;
+    }
+
+    function cycleLayoutMode() {
+      document.body.classList.remove('force-android', 'force-pc');
+      if (layoutMode === 'auto') {
+        layoutMode = 'android';
+        document.body.classList.add('force-android');
+      } else if (layoutMode === 'android') {
+        layoutMode = 'pc';
+        document.body.classList.add('force-pc');
+      } else {
+        layoutMode = 'auto';
+      }
+      const label = layoutMode === 'auto' ? 'Auto' : layoutMode === 'android' ? 'Android' : 'PC';
+      document.getElementById('btnViewMode').textContent = `Vista: ${label}`;
+      document.getElementById('viewBadge').textContent = `Modo: ${label}`;
+    }
+
+    function setFilter(cat, el) {
+      currentCategory = cat;
+      document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
+      if (el) el.classList.add('active');
+      applyFilters();
+    }
+
+    function quickSearch(term) {
+      const input = document.getElementById('searchInput');
+      input.value = term;
+      applyFilters();
+    }
+
+    async function listFiles() {
+      if (!accessToken) return;
+      setStatus('Cargando archivos desde Google Drive...');
+      const q = encodeURIComponent("trashed = false and mimeType != 'application/vnd.google-apps.folder'");
+      const fields = encodeURIComponent("files(id, name, size, mimeType, modifiedTime)");
+      const res = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${q}&fields=${fields}&orderBy=modifiedTime desc&pageSize=40`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (res.status === 401) {
+        accessToken = null;
+        localStorage.removeItem('gdrive_token');
+        setStatus('Sesión expirada. Toca "Conectar Drive" para renovar.');
+        return;
+      }
+      const data = await res.json();
+      allFiles = data.files || [];
+      document.getElementById('statCount').textContent = String(allFiles.length);
+      applyFilters();
+      setStatus(`Sincronizado: ${allFiles.length} archivos.`);
+    }
+
+    function applyFilters() {
+      const term = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
+      const filtered = allFiles.filter(f => {
+        const nameMatch = f.name.toLowerCase().includes(term);
+        if (!nameMatch) return false;
+        if (currentCategory === 'images') return (f.mimeType || '').startsWith('image/');
+        if (currentCategory === 'docs') return (f.mimeType || '').includes('pdf') || (f.mimeType || '').includes('document') || (f.mimeType || '').includes('text');
+        return true;
+      });
+      renderFiles(filtered);
+    }
+
+    function renderFiles(files) {
+      const grid = document.getElementById('fileList');
+      document.getElementById('countLabel').textContent = `${files.length} items`;
+      grid.innerHTML = '';
+
+      files.forEach(file => {
+        const sizeMB = file.size ? (file.size / (1024 * 1024)).toFixed(2) + ' MB' : 'Drive';
+        const safeName = file.name.replace(/'/g, "\\'");
+        const card = document.createElement('div');
+        card.className = 'file-card';
+        card.innerHTML = `
+          <div>
+            <div class="file-name">${file.name}</div>
+            <div class="file-meta">${sizeMB}</div>
+          </div>
+          <div class="file-btns">
+            <button class="btn btn-soft" onclick="downloadFile('${file.id}', '${safeName}')">Descargar</button>
+            <button class="btn btn-danger" onclick="trashFile('${file.id}', '${safeName}')">Papelera</button>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    async function uploadFiles(fileList) {
+      if (!accessToken) return handleAuth();
+      for (const file of fileList) {
+        setStatus(`Subiendo ${file.name}...`);
+        const metadata = { name: file.name, mimeType: file.type || 'application/octet-stream' };
+        const form = new FormData();
+        form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+        form.append('file', file);
+
+        await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: form
+        });
+      }
+      setStatus('Subida completada.');
+      listFiles();
+    }
+
+    async function downloadFile(fileId, fileName) {
+      setStatus(`Descargando ${fileName}...`);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatus('Descarga lista.');
+    }
+
+    async function trashFile(fileId, fileName) {
+      if (!confirm(`¿Mover "${fileName}" a la papelera de Drive?`)) return;
+      setStatus(`Moviendo ${fileName} a la papelera...`);
+      await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ trashed: true })
+      });
+      listFiles();
+    }
+
+    const dz = document.getElementById('dropzone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+    });
+  </script>
+</body>
+</html>
