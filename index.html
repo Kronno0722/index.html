@@ -1,98 +1,988 @@
-// Input persistente (no se elimina del DOM)
-const filePicker = document.createElement("input");
-filePicker.type = "file";
-filePicker.style.display = "none";
-document.body.appendChild(filePicker);
-
-async function uploadFileResumable(file, onProgress) {
-  const mimeType = file.type || "application/octet-stream";
-
-  // 1) Crear la sesión de subida
-  const init = await fetch(
-    "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name",
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json; charset=UTF-8",
-        "X-Upload-Content-Type": mimeType,
-        "X-Upload-Content-Length": String(file.size)
-      },
-      body: JSON.stringify({ name: file.name, mimeType })
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Drive Hub</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: #0b0e14;
+      --surface-2: #141923;
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f5f7fa;
+      --muted: #8e98a8;
+      --accent: #38bdf8;
+      --accent-ink: #03131c;
+      --danger: #f87171;
+      --glass-bg: rgba(18, 22, 30, 0.68);
+      --glass-pill: rgba(255, 255, 255, 0.14);
+      --glass-border: rgba(255, 255, 255, 0.2);
     }
-  );
 
-  if (!init.ok) {
-    const err = await init.json().catch(() => ({}));
-    throw new Error(err.error?.message || `Error HTTP ${init.status}`);
-  }
+    [data-theme="light"] {
+      --bg: #eef2f6;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: rgba(15, 23, 42, 0.1);
+      --text: #0f172a;
+      --muted: #5a677a;
+      --accent: #0284c7;
+      --accent-ink: #ffffff;
+      --danger: #dc2626;
+      --glass-bg: rgba(255, 255, 255, 0.72);
+      --glass-pill: rgba(2, 132, 199, 0.14);
+      --glass-border: rgba(15, 23, 42, 0.14);
+    }
 
-  const sessionUrl = init.headers.get("Location");
-  if (!sessionUrl) throw new Error("Drive no devolvió la URL de sesión.");
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
-  // 2) Enviar el archivo directamente (sin FileReader), con progreso
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", sessionUrl);
-    xhr.setRequestHeader("Content-Type", mimeType);
+    html, body {
+      height: 100%;
+      overflow-x: hidden;
+    }
 
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100));
-    };
-    xhr.onload = () => {
-      if (xhr.status === 200 || xhr.status === 201) {
-        try { resolve(JSON.parse(xhr.responseText)); }
-        catch { resolve({}); }
-      } else {
-        reject(new Error(`Error HTTP ${xhr.status}`));
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 108px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(160%);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 1rem;
+      min-width: 0;
+    }
+
+    .status-pill {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .status-pill.ok {
+      color: var(--accent);
+      border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button, input, select {
+      font-family: inherit;
+      font-size: 0.9rem;
+    }
+
+    button {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-weight: 600;
+      transition: transform 0.14s ease, background 0.18s ease, border-color 0.18s ease;
+    }
+
+    button:active { transform: scale(0.96); }
+
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: transparent;
+    }
+
+    button.ghost {
+      background: transparent;
+      padding: 7px 9px;
+      font-size: 0.8rem;
+    }
+
+    button.ghost.active-trash {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+      background: color-mix(in srgb, var(--danger) 12%, transparent);
+    }
+
+    button.sm {
+      padding: 6px 9px;
+      font-size: 0.78rem;
+      border-radius: 8px;
+    }
+
+    button.danger {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    }
+
+    .viewport {
+      max-width: 840px;
+      margin: 0 auto;
+      padding: 14px;
+      touch-action: pan-y;
+    }
+
+    .view {
+      display: none;
+      animation: sweepIn 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .view.active { display: block; }
+
+    @keyframes sweepIn {
+      from {
+        opacity: 0;
+        transform: translateX(var(--sweep-x, 18px));
       }
-    };
-    xhr.onerror = () =>
-      reject(new Error("No se pudo leer o enviar el archivo. Si está en Drive/nube, descárgalo primero al teléfono."));
-    xhr.send(file);
-  });
-}
-
-$("dropzone").onclick = () => {
-  if (!accessToken) {
-    $("uploadStatus").textContent = "No hay sesión activa. Toca Conectar arriba y prueba de nuevo.";
-    requestAuth(true);
-    return;
-  }
-  filePicker.value = "";
-  filePicker.click();
-};
-
-filePicker.onchange = async () => {
-  const file = filePicker.files?.[0];
-  if (!file) return;
-
-  $("uploadStatus").textContent = `Preparando ${file.name}...`;
-
-  try {
-    // Comprobación previa: ¿el archivo es realmente legible?
-    try {
-      await file.slice(0, 1).arrayBuffer();
-    } catch {
-      throw new Error(
-        "Chrome no puede leer este archivo. Si lo elegiste desde Google Drive u otra nube, " +
-        "descárgalo primero a 'Descargas' y selecciónalo desde ahí."
-      );
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
     }
 
-    const data = await uploadFileResumable(file, (pct) => {
-      $("uploadStatus").textContent = `Subiendo ${file.name}... ${pct}%`;
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 15px;
+      margin-bottom: 12px;
+    }
+
+    .notice {
+      font-size: 0.82rem;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-bottom: 10px;
+      color: var(--muted);
+    }
+
+    .notice.err {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+    }
+
+    .hero h1 { font-size: 1.2rem; margin-bottom: 4px; }
+    .hero p { color: var(--muted); font-size: 0.88rem; margin-bottom: 12px; }
+
+    .hero-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .quota-bar {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      margin: 10px 0 8px;
+      border: 1px solid var(--border);
+    }
+
+    .quota-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.35s ease;
+    }
+
+    .quota-fill.warn { background: #f59e0b; }
+    .quota-fill.full { background: var(--danger); }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+
+    .stat .label { font-size: 0.76rem; color: var(--muted); }
+    .stat .val { font-size: 1.15rem; font-weight: 700; margin-top: 3px; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .toolbar input, .toolbar select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 9px 12px;
+      flex: 1 1 150px;
+    }
+
+    .file-list { display: flex; flex-direction: column; gap: 8px; }
+
+    .file-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px 13px;
+    }
+
+    .file-meta { min-width: 0; flex: 1; }
+    .file-name {
+      font-weight: 600;
+      font-size: 0.9rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .file-sub { font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+
+    .file-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      flex-shrink: 0;
+    }
+
+    .dropzone {
+      border: 1.5px dashed var(--border);
+      border-radius: 14px;
+      padding: 26px 16px;
+      text-align: center;
+      background: var(--surface-2);
+      cursor: pointer;
+    }
+
+    .dropzone p { color: var(--muted); font-size: 0.85rem; margin-top: 6px; }
+
+    .auth-box { display: flex; flex-direction: column; gap: 10px; }
+    .auth-box input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    .dock-wrap {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      display: flex;
+      justify-content: center;
+      padding: 0 16px;
+      z-index: 40;
+      pointer-events: none;
+    }
+
+    .liquid-dock {
+      pointer-events: auto;
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      width: 100%;
+      max-width: 420px;
+      padding: 5px;
+      border-radius: 999px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        0 12px 32px rgba(0, 0, 0, 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      overflow: hidden;
+    }
+
+    .dock-indicator {
+      position: absolute;
+      top: 5px;
+      bottom: 5px;
+      left: 5px;
+      width: calc((100% - 10px) / 3);
+      border-radius: 999px;
+      background: var(--glass-pill);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      transform: translateX(calc(var(--tab-index, 0) * 100%));
+      transition: transform 0.34s cubic-bezier(0.22, 1.15, 0.36, 1);
+      pointer-events: none;
+    }
+
+    .dock-btn {
+      position: relative;
+      z-index: 1;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 10px 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: color 0.2s ease, transform 0.2s ease;
+    }
+
+    .dock-btn.active {
+      color: var(--text);
+      transform: scale(1.02);
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span>Drive Hub</span>
+      <span id="connBadge" class="status-pill">Conectando...</span>
+    </div>
+    <div class="top-actions">
+      <button class="ghost" id="btnTrashView" title="Ver papelera">Papelera</button>
+      <button class="ghost" id="btnTheme" title="Cambiar tema">Tema</button>
+      <button class="ghost" id="btnConfig" title="Ajustes">Ajustes</button>
+    </div>
+  </header>
+
+  <main id="swipeArea" class="viewport">
+    <section id="configCard" class="card auth-box hidden">
+      <strong>Credencial OAuth (Client ID)</strong>
+      <input id="clientIdInput" type="text" placeholder="xxxxx.apps.googleusercontent.com" />
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="primary" id="btnSaveClient">Guardar y conectar</button>
+        <button id="btnResetDefault">Restaurar ID fijo</button>
+      </div>
+    </section>
+
+    <div id="statusBanner" class="notice hidden"></div>
+
+    <!-- Pestaña 0: Inicio -->
+    <section id="view-home" class="view active">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; gap:8px;">
+          <strong>Almacenamiento de Drive</strong>
+          <span id="quotaPct" class="file-sub">0%</span>
+        </div>
+        <div class="quota-bar"><div id="quotaFill" class="quota-fill"></div></div>
+        <p id="quotaText" class="file-sub">Conecta tu cuenta para ver espacio usado y disponible.</p>
+      </div>
+
+      <div class="card hero">
+        <h1>Menu principal</h1>
+        <p>Desliza horizontalmente o toca la barra inferior para cambiar de sección.</p>
+        <div class="hero-btns">
+          <button class="primary" id="btnGoFiles">Ver archivos</button>
+          <button id="btnGoUpload">Subir archivo</button>
+          <button id="btnOpenTrashFromHome">Papelera</button>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <div class="label">Archivos listados</div>
+          <div class="val" id="statCount">0</div>
+        </div>
+        <div class="stat">
+          <div class="label">Sesión</div>
+          <div class="val" id="statSession" style="font-size:1rem;">Esperando</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pestaña 1: Archivos / Papelera -->
+    <section id="view-files" class="view">
+      <div class="toolbar">
+        <input id="searchInput" type="search" placeholder="Buscar por nombre..." />
+        <select id="ownerFilter">
+          <option value="all">Todos los archivos</option>
+          <option value="mine">Solo míos (ocupan mi espacio)</option>
+          <option value="shared">Compartidos conmigo</option>
+        </select>
+        <select id="typeFilter">
+          <option value="all">Todos los tipos</option>
+          <option value="apk">.apk</option>
+          <option value="pdf">.pdf</option>
+          <option value="zip">.zip / .rar</option>
+          <option value="folder">Carpetas</option>
+        </select>
+        <button id="btnRefresh">Actualizar</button>
+        <button id="btnEmptyTrash" class="danger hidden">Vaciar papelera</button>
+      </div>
+      <div id="fileList" class="file-list"></div>
+    </section>
+
+    <!-- Pestaña 2: Subir -->
+    <section id="view-upload" class="view">
+      <div class="card">
+        <div id="dropzone" class="dropzone">
+          <strong>Toca para elegir un archivo</strong>
+          <p>Se subirá directo a tu Google Drive conectado</p>
+        </div>
+        <p id="uploadStatus" class="file-sub" style="margin-top:10px;"></p>
+      </div>
+    </section>
+  </main>
+
+  <div class="dock-wrap">
+    <nav class="liquid-dock" id="liquidDock" style="--tab-index: 0;">
+      <div class="dock-indicator" aria-hidden="true"></div>
+      <button class="dock-btn active" data-index="0" data-tab="home">Inicio</button>
+      <button class="dock-btn" data-index="1" data-tab="files">Archivos</button>
+      <button class="dock-btn" data-index="2" data-tab="upload">Subir</button>
+    </nav>
+  </div>
+
+  <script>
+    const DEFAULT_CLIENT_ID = "858066481749-0ki6kv7015h1p01bg67juj740v4nfv52.apps.googleusercontent.com";
+    const SCOPE = "https://www.googleapis.com/auth/drive";
+    const TABS = ["home", "files", "upload"];
+
+    let tokenClient = null;
+    let accessToken = null;
+    let filesCache = [];
+    let currentTabIndex = 0;
+    let trashMode = false;
+
+    const $ = (id) => document.getElementById(id);
+
+    function formatBytes(bytes) {
+      const n = Number(bytes || 0);
+      if (!n) return "0 MB";
+      if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+      return `${(n / 1048576).toFixed(2)} MB`;
+    }
+
+    function showBanner(msg, isError = false) {
+      const el = $("statusBanner");
+      if (!msg) {
+        el.classList.add("hidden");
+        el.textContent = "";
+        return;
+      }
+      el.textContent = msg;
+      el.classList.toggle("err", isError);
+      el.classList.remove("hidden");
+    }
+
+    const savedTheme = localStorage.getItem("dh_theme") || "dark";
+    document.documentElement.setAttribute("data-theme", savedTheme);
+    $("btnTheme").onclick = () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("dh_theme", next);
+    };
+
+    function switchTab(index, direction = null) {
+      const clamped = Math.max(0, Math.min(TABS.length - 1, index));
+      const moveDir = direction ?? (clamped >= currentTabIndex ? 1 : -1);
+      currentTabIndex = clamped;
+      const tabName = TABS[clamped];
+
+      $("liquidDock").style.setProperty("--tab-index", String(clamped));
+      document.querySelectorAll(".dock-btn").forEach((b, i) => {
+        b.classList.toggle("active", i === clamped);
+      });
+
+      document.querySelectorAll(".view").forEach((v) => {
+        v.classList.remove("active");
+        v.style.setProperty("--sweep-x", `${moveDir * 22}px`);
+      });
+
+      $("view-" + tabName).classList.add("active");
+      if (tabName === "files") loadFiles();
+      if (tabName === "home" && accessToken) loadQuota();
+    }
+
+    document.querySelectorAll(".dock-btn").forEach((btn) => {
+      btn.onclick = () => switchTab(Number(btn.dataset.index));
     });
 
-    if (!data?.id) throw new Error("Drive no devolvió ID de archivo.");
+    $("btnGoFiles").onclick = () => {
+      trashMode = false;
+      updateTrashButton();
+      switchTab(1, 1);
+    };
 
-    $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
-    showBanner(`Archivo "${file.name}" subido a tu Drive.`);
-    loadQuota();
-    loadFiles();
-  } catch (err) {
-    const msg = `Error al subir "${file.name}": ${err.message}`;
-    $("uploadStatus").textContent = msg;
-    showBanner(msg, true);
-  }
-};
+    $("btnGoUpload").onclick = () => switchTab(2, 1);
+
+    $("btnOpenTrashFromHome").onclick = () => {
+      trashMode = true;
+      updateTrashButton();
+      switchTab(1, 1);
+    };
+
+    let touchStartX = 0;
+    let touchStartY = 0;
+    const swipeArea = $("swipeArea");
+
+    swipeArea.addEventListener("touchstart", (e) => {
+      if (!e.touches.length) return;
+      touchStartX = e.touches[0].clientX;
+      touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+
+    swipeArea.addEventListener("touchend", (e) => {
+      if (!e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0 && currentTabIndex < TABS.length - 1) {
+          switchTab(currentTabIndex + 1, 1);
+        } else if (dx > 0 && currentTabIndex > 0) {
+          switchTab(currentTabIndex - 1, -1);
+        }
+      }
+    }, { passive: true });
+
+    function updateTrashButton() {
+      $("btnTrashView").classList.toggle("active-trash", trashMode);
+      $("btnTrashView").textContent = trashMode ? "Activos" : "Papelera";
+      $("btnEmptyTrash").classList.toggle("hidden", !trashMode);
+    }
+
+    $("btnTrashView").onclick = () => {
+      trashMode = !trashMode;
+      updateTrashButton();
+      switchTab(1, 1);
+      if (accessToken) loadFiles();
+    };
+
+    const activeClientId = () => (localStorage.getItem("dh_client_id") || DEFAULT_CLIENT_ID).trim();
+    $("clientIdInput").value = activeClientId();
+    $("btnConfig").onclick = () => $("configCard").classList.toggle("hidden");
+
+    function buildTokenClient(clientId) {
+      return google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SCOPE,
+        callback: (resp) => {
+          if (resp.error) {
+            $("connBadge").textContent = "Conectar";
+            $("statSession").textContent = "Tocar para entrar";
+            showBanner(`No se pudo conectar: ${resp.error}`, true);
+            return;
+          }
+          accessToken = resp.access_token;
+          showBanner("");
+          $("connBadge").textContent = "Conectado";
+          $("connBadge").classList.add("ok");
+          $("statSession").textContent = "Activa";
+          $("configCard").classList.add("hidden");
+          loadQuota();
+          loadFiles();
+        }
+      });
+    }
+
+    function requestAuth(interactive = true) {
+      const id = activeClientId();
+      if (!id || !window.google?.accounts?.oauth2) return;
+      tokenClient = buildTokenClient(id);
+      tokenClient.requestAccessToken({ prompt: interactive ? "" : "none" });
+    }
+
+    $("connBadge").onclick = () => {
+      if (!accessToken) requestAuth(true);
+    };
+
+    $("btnSaveClient").onclick = () => {
+      const id = $("clientIdInput").value.trim() || DEFAULT_CLIENT_ID;
+      localStorage.setItem("dh_client_id", id);
+      requestAuth(true);
+    };
+
+    $("btnResetDefault").onclick = () => {
+      localStorage.removeItem("dh_client_id");
+      $("clientIdInput").value = DEFAULT_CLIENT_ID;
+      requestAuth(true);
+    };
+
+    window.addEventListener("load", () => {
+      const timer = setInterval(() => {
+        if (window.google?.accounts?.oauth2) {
+          clearInterval(timer);
+          requestAuth(false);
+        }
+      }, 200);
+    });
+
+    async function loadQuota() {
+      if (!accessToken) return;
+      try {
+        const res = await fetch(
+          "https://www.googleapis.com/drive/v3/about?fields=storageQuota",
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const q = data.storageQuota || {};
+        const usage = Number(q.usage || 0);
+        const trashBytes = Number(q.usageInTrash || 0);
+        const limit = Number(q.limit || 0);
+
+        if (limit > 0) {
+          const pct = Math.min(100, (usage / limit) * 100);
+          $("quotaPct").textContent = `${pct.toFixed(1)}%`;
+          const fill = $("quotaFill");
+          fill.style.width = `${pct}%`;
+          fill.classList.remove("warn", "full");
+          if (pct >= 90) fill.classList.add("full");
+          else if (pct >= 75) fill.classList.add("warn");
+          $("quotaText").textContent = `${formatBytes(usage)} usados de ${formatBytes(limit)} · Papelera: ${formatBytes(trashBytes)}`;
+        } else {
+          $("quotaPct").textContent = "Sin límite";
+          $("quotaText").textContent = `${formatBytes(usage)} usados · Papelera: ${formatBytes(trashBytes)}`;
+        }
+      } catch (_) {}
+    }
+
+    async function loadFiles() {
+      if (!accessToken) {
+        $("fileList").innerHTML = '<div class="card">Toca <b>Conectado / Conectar</b> arriba para autorizar tu Drive.</div>';
+        return;
+      }
+      $("fileList").innerHTML = `<div class="card">Cargando ${trashMode ? "papelera" : "archivos"}...</div>`;
+      try {
+        const q = encodeURIComponent(`trashed = ${trashMode ? "true" : "false"}`);
+        const res = await fetch(
+          `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=80&fields=files(id,name,mimeType,size,webViewLink,trashed,ownedByMe,quotaBytesUsed)`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          showBanner(data.error?.message || "Error al listar archivos.", true);
+          return;
+        }
+        filesCache = data.files || [];
+        if (!trashMode) $("statCount").textContent = filesCache.length;
+        renderFiles();
+      } catch (err) {
+        showBanner(`Error de red al cargar archivos: ${err.message}`, true);
+      }
+    }
+
+    window.setTrashed = async (fileId, trashed) => {
+      if (!accessToken) {
+        requestAuth(true);
+        return;
+      }
+      try {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ trashed })
+        });
+        if (res.ok) {
+          showBanner(trashed ? "Movido a la papelera." : "Restaurado de la papelera.");
+          loadQuota();
+          loadFiles();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.error?.message || "No se pudo mover a papelera (probablemente el archivo no es tuyo).", true);
+        }
+      } catch (err) {
+        showBanner(`Error al mover a papelera: ${err.message}`, true);
+      }
+    };
+
+    window.deleteForever = async (fileId, name) => {
+      if (!accessToken) return;
+      if (!confirm(`¿Borrar "${name}" para siempre y liberar espacio?`)) return;
+      try {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (res.ok || res.status === 204) {
+          showBanner(`"${name}" eliminado definitivamente. Espacio actualizado.`);
+          loadQuota();
+          loadFiles();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.error?.message || "No se pudo borrar definitivamente.", true);
+        }
+      } catch (err) {
+        showBanner(`Error al borrar: ${err.message}`, true);
+      }
+    };
+
+    $("btnEmptyTrash").onclick = async () => {
+      if (!accessToken || !filesCache.length) return;
+      if (!confirm("¿Vaciar toda la papelera y eliminar esos archivos definitivamente?")) return;
+      try {
+        const res = await fetch("https://www.googleapis.com/drive/v3/files/trash", {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (res.ok || res.status === 204) {
+          showBanner("Papelera vaciada. Espacio liberado.");
+          loadQuota();
+          loadFiles();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.error?.message || "No se pudo vaciar la papelera.", true);
+        }
+      } catch (err) {
+        showBanner(`Error al vaciar papelera: ${err.message}`, true);
+      }
+    };
+
+    async function downloadFile(file) {
+      if (!accessToken) return;
+      const isGoogleDoc = file.mimeType.startsWith("application/vnd.google-apps.");
+      if (isGoogleDoc) {
+        if (file.webViewLink) window.open(file.webViewLink, "_blank", "noopener");
+        return;
+      }
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`, {
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (!res.ok) {
+        if (file.webViewLink) window.open(file.webViewLink, "_blank", "noopener");
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    function renderFiles() {
+      const term = $("searchInput").value.toLowerCase().trim();
+      const owner = $("ownerFilter").value;
+      const filter = $("typeFilter").value;
+
+      const filtered = filesCache.filter((f) => {
+        if (!f.name.toLowerCase().includes(term)) return false;
+        if (owner === "mine" && f.ownedByMe === false) return false;
+        if (owner === "shared" && f.ownedByMe !== false) return false;
+        if (filter === "apk") return f.name.toLowerCase().endsWith(".apk");
+        if (filter === "pdf") return f.name.toLowerCase().endsWith(".pdf");
+        if (filter === "zip") return /\.(zip|rar|7z)$/i.test(f.name);
+        if (filter === "folder") return f.mimeType === "application/vnd.google-apps.folder";
+        return true;
+      });
+
+      if (!filtered.length) {
+        $("fileList").innerHTML = `<div class="card">${trashMode ? "La papelera está vacía." : "No hay archivos que coincidan."}</div>`;
+        return;
+      }
+
+      $("fileList").innerHTML = filtered
+        .map((f, idx) => {
+          const sizeLabel = f.size ? formatBytes(f.size) : "Carpeta";
+          const ownerTag = f.ownedByMe === false ? "Compartido" : "Tuyo";
+          const safeName = f.name.replace(/"/g, "&quot;");
+          const openBtn = f.webViewLink
+            ? `<a href="${f.webViewLink}" target="_blank" rel="noopener"><button class="sm">Abrir</button></a>`
+            : "";
+          const dlBtn = f.mimeType !== "application/vnd.google-apps.folder"
+            ? `<button class="sm" onclick="downloadByIndex(${idx})">Descargar</button>`
+            : "";
+          const trashBtn = trashMode
+            ? `
+              <button class="sm primary" onclick="setTrashed('${f.id}', false)">Restaurar</button>
+              <button class="sm danger" onclick="deleteForever('${f.id}', &quot;${safeName}&quot;)">Borrar ya</button>
+            `
+            : `<button class="sm danger" onclick="setTrashed('${f.id}', true)">Papelera</button>`;
+
+          return `
+            <div class="file-row">
+              <div class="file-meta">
+                <div class="file-name">${f.name}</div>
+                <div class="file-sub">${sizeLabel} · ${ownerTag}${trashMode ? " · En papelera" : ""}</div>
+              </div>
+              <div class="file-actions">
+                ${openBtn}
+                ${dlBtn}
+                ${trashBtn}
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    window.downloadByIndex = (idx) => {
+      const item = filesCache[idx];
+      if (item) downloadFile(item);
+    };
+
+    $("searchInput").oninput = renderFiles;
+    $("ownerFilter").onchange = renderFiles;
+    $("typeFilter").onchange = renderFiles;
+    $("btnRefresh").onclick = () => {
+      loadQuota();
+      loadFiles();
+    };
+
+    /* ===== SUBIDA (única parte modificada) ===== */
+
+    // Lee el archivo a bytes. Primero FileReader; si falla, file.arrayBuffer().
+    function readBytesSafe(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(new Uint8Array(reader.result));
+        reader.onerror = async () => {
+          try {
+            const buf = await file.arrayBuffer();
+            resolve(new Uint8Array(buf));
+          } catch (e) {
+            reject(reader.error || e || new Error("No se pudieron leer los bytes."));
+          }
+        };
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    async function uploadBytesToDrive(fileName, mimeType, bytes) {
+      const meta = { name: fileName, mimeType };
+      const form = new FormData();
+      form.append(
+        "metadata",
+        new Blob([JSON.stringify(meta)], { type: "application/json" }),
+        "metadata.json"
+      );
+      form.append(
+        "file",
+        new Blob([bytes], { type: mimeType }),
+        fileName
+      );
+
+      let res = await fetch(
+        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: form
+        }
+      );
+
+      if (!res.ok) {
+        const mediaRes = await fetch(
+          "https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id,name",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": mimeType
+            },
+            body: bytes
+          }
+        );
+        if (mediaRes.ok) {
+          const created = await mediaRes.json().catch(() => ({}));
+          if (created.id) {
+            await fetch(`https://www.googleapis.com/drive/v3/files/${created.id}`, {
+              method: "PATCH",
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({ name: fileName })
+            }).catch(() => {});
+          }
+          return created;
+        }
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error?.message || `Error HTTP ${res.status}`);
+      }
+
+      return res.json();
+    }
+
+    $("dropzone").onclick = () => {
+      if (!accessToken) {
+        $("uploadStatus").textContent = "No hay sesión activa. Tocá Conectar arriba y probá de nuevo.";
+        requestAuth(true);
+        return;
+      }
+
+      const input = document.createElement("input");
+      input.type = "file";
+      input.style.display = "none";
+      document.body.appendChild(input);
+
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) { input.remove(); return; }
+
+        $("uploadStatus").textContent = `Leyendo y subiendo ${file.name}...`;
+
+        try {
+          const mimeType = file.type || "application/octet-stream";
+          // El input sigue en el DOM mientras se lee el archivo
+          const bytes = await readBytesSafe(file);
+          const data = await uploadBytesToDrive(file.name, mimeType, bytes);
+
+          if (data?.id) {
+            $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
+            showBanner(`Archivo "${file.name}" subido a tu Drive.`);
+            loadQuota();
+            loadFiles();
+          } else {
+            throw new Error("Drive no devolvió ID de archivo.");
+          }
+        } catch (err) {
+          const msg = `Error al subir "${file.name}": ${err.message}`;
+          $("uploadStatus").textContent = msg;
+          showBanner(msg, true);
+        } finally {
+          input.remove(); // se quita recién al terminar
+        }
+      };
+
+      input.click();
+    };
+  </script>
+</body>
+</html>
