@@ -47,7 +47,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding-bottom: 104px;
+      padding-bottom: 108px;
     }
 
     .topbar {
@@ -176,6 +176,21 @@
       margin-bottom: 12px;
     }
 
+    .notice {
+      font-size: 0.82rem;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-bottom: 10px;
+      color: var(--muted);
+    }
+
+    .notice.err {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+    }
+
     .hero h1 { font-size: 1.2rem; margin-bottom: 4px; }
     .hero p { color: var(--muted); font-size: 0.88rem; margin-bottom: 12px; }
 
@@ -240,6 +255,8 @@
       display: flex;
       align-items: center;
       gap: 6px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
       flex-shrink: 0;
     }
 
@@ -264,7 +281,6 @@
       color: var(--text);
     }
 
-    /* Barra flotante píldora Liquid Glass */
     .dock-wrap {
       position: fixed;
       left: 0;
@@ -359,6 +375,8 @@
       </div>
     </section>
 
+    <div id="statusBanner" class="notice hidden"></div>
+
     <!-- Pestaña 0: Inicio -->
     <section id="view-home" class="view active">
       <div class="card hero">
@@ -395,6 +413,7 @@
           <option value="folder">Carpetas</option>
         </select>
         <button id="btnRefresh">Actualizar</button>
+        <button id="btnEmptyTrash" class="danger hidden">Vaciar papelera</button>
       </div>
       <div id="fileList" class="file-list"></div>
     </section>
@@ -434,6 +453,18 @@
 
     const $ = (id) => document.getElementById(id);
 
+    function showBanner(msg, isError = false) {
+      const el = $("statusBanner");
+      if (!msg) {
+        el.classList.add("hidden");
+        el.textContent = "";
+        return;
+      }
+      el.textContent = msg;
+      el.classList.toggle("err", isError);
+      el.classList.remove("hidden");
+    }
+
     // Tema
     const savedTheme = localStorage.getItem("dh_theme") || "dark";
     document.documentElement.setAttribute("data-theme", savedTheme);
@@ -443,7 +474,7 @@
       localStorage.setItem("dh_theme", next);
     };
 
-    // Cambio de pestaña con animación de barrido
+    // Cambio de pestaña
     function switchTab(index, direction = null) {
       const clamped = Math.max(0, Math.min(TABS.length - 1, index));
       const moveDir = direction ?? (clamped >= currentTabIndex ? 1 : -1);
@@ -460,12 +491,8 @@
         v.style.setProperty("--sweep-x", `${moveDir * 22}px`);
       });
 
-      const activeView = $("view-" + tabName);
-      activeView.classList.add("active");
-
-      if (tabName === "files" && accessToken) {
-        loadFiles();
-      }
+      $("view-" + tabName).classList.add("active");
+      if (tabName === "files") loadFiles();
     }
 
     document.querySelectorAll(".dock-btn").forEach((btn) => {
@@ -486,7 +513,7 @@
       switchTab(1, 1);
     };
 
-    // Gestos táctiles para deslizar entre pestañas
+    // Gestos táctiles
     let touchStartX = 0;
     let touchStartY = 0;
     const swipeArea = $("swipeArea");
@@ -510,10 +537,10 @@
       }
     }, { passive: true });
 
-    // Botón superior de Papelera
     function updateTrashButton() {
       $("btnTrashView").classList.toggle("active-trash", trashMode);
       $("btnTrashView").textContent = trashMode ? "Activos" : "Papelera";
+      $("btnEmptyTrash").classList.toggle("hidden", !trashMode);
     }
 
     $("btnTrashView").onclick = () => {
@@ -523,7 +550,7 @@
       if (accessToken) loadFiles();
     };
 
-    // Autenticación OAuth
+    // OAuth
     const activeClientId = () => (localStorage.getItem("dh_client_id") || DEFAULT_CLIENT_ID).trim();
     $("clientIdInput").value = activeClientId();
     $("btnConfig").onclick = () => $("configCard").classList.toggle("hidden");
@@ -539,6 +566,7 @@
             return;
           }
           accessToken = resp.access_token;
+          showBanner("");
           $("connBadge").textContent = "Conectado";
           $("connBadge").classList.add("ok");
           $("statSession").textContent = "Activa";
@@ -592,13 +620,20 @@
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
       const data = await res.json();
+      if (!res.ok) {
+        showBanner(data.error?.message || "Error al listar archivos.", true);
+        return;
+      }
       filesCache = data.files || [];
       if (!trashMode) $("statCount").textContent = filesCache.length;
       renderFiles();
     }
 
-    async function setTrashed(fileId, trashed) {
-      if (!accessToken) return;
+    window.setTrashed = async (fileId, trashed) => {
+      if (!accessToken) {
+        requestAuth(true);
+        return;
+      }
       const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
         method: "PATCH",
         headers: {
@@ -608,9 +643,45 @@
         body: JSON.stringify({ trashed })
       });
       if (res.ok) {
+        showBanner(trashed ? "Movido a la papelera." : "Restaurado de la papelera.");
         loadFiles();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showBanner(err.error?.message || "No se pudo mover a papelera (revisa permisos del archivo).", true);
       }
-    }
+    };
+
+    window.deleteForever = async (fileId, name) => {
+      if (!accessToken) return;
+      if (!confirm(`¿Borrar "${name}" para siempre y liberar espacio?`)) return;
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (res.ok || res.status === 204) {
+        showBanner(`"${name}" eliminado definitivamente.`);
+        loadFiles();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showBanner(err.error?.message || "No se pudo borrar definitivamente.", true);
+      }
+    };
+
+    $("btnEmptyTrash").onclick = async () => {
+      if (!accessToken || !filesCache.length) return;
+      if (!confirm("¿Vaciar toda la papelera y eliminar esos archivos definitivamente?")) return;
+      const res = await fetch("https://www.googleapis.com/drive/v3/files/trash", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${accessToken}` }
+      });
+      if (res.ok || res.status === 204) {
+        showBanner("Papelera vaciada.");
+        loadFiles();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showBanner(err.error?.message || "No se pudo vaciar la papelera.", true);
+      }
+    };
 
     async function downloadFile(file) {
       if (!accessToken) return;
@@ -658,6 +729,7 @@
       $("fileList").innerHTML = filtered
         .map((f, idx) => {
           const sizeLabel = f.size ? `${(Number(f.size) / 1048576).toFixed(2)} MB` : "Carpeta";
+          const safeName = f.name.replace(/"/g, "&quot;");
           const openBtn = f.webViewLink
             ? `<a href="${f.webViewLink}" target="_blank" rel="noopener"><button class="sm">Abrir</button></a>`
             : "";
@@ -665,7 +737,10 @@
             ? `<button class="sm" onclick="downloadByIndex(${idx})">Descargar</button>`
             : "";
           const trashBtn = trashMode
-            ? `<button class="sm primary" onclick="setTrashed('${f.id}', false)">Restaurar</button>`
+            ? `
+              <button class="sm primary" onclick="setTrashed('${f.id}', false)">Restaurar</button>
+              <button class="sm danger" onclick="deleteForever('${f.id}', &quot;${safeName}&quot;)">Borrar ya</button>
+            `
             : `<button class="sm danger" onclick="setTrashed('${f.id}', true)">Papelera</button>`;
 
           return `
