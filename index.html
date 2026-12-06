@@ -601,6 +601,7 @@
           if (resp.error) {
             $("connBadge").textContent = "Conectar";
             $("statSession").textContent = "Tocar para entrar";
+            showBanner(`No se pudo conectar: ${resp.error}`, true);
             return;
           }
           accessToken = resp.access_token;
@@ -649,30 +650,32 @@
 
     async function loadQuota() {
       if (!accessToken) return;
-      const res = await fetch(
-        "https://www.googleapis.com/drive/v3/about?fields=storageQuota",
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      const q = data.storageQuota || {};
-      const usage = Number(q.usage || 0);
-      const trashBytes = Number(q.usageInTrash || 0);
-      const limit = Number(q.limit || 0);
+      try {
+        const res = await fetch(
+          "https://www.googleapis.com/drive/v3/about?fields=storageQuota",
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        const q = data.storageQuota || {};
+        const usage = Number(q.usage || 0);
+        const trashBytes = Number(q.usageInTrash || 0);
+        const limit = Number(q.limit || 0);
 
-      if (limit > 0) {
-        const pct = Math.min(100, (usage / limit) * 100);
-        $("quotaPct").textContent = `${pct.toFixed(1)}%`;
-        const fill = $("quotaFill");
-        fill.style.width = `${pct}%`;
-        fill.classList.remove("warn", "full");
-        if (pct >= 90) fill.classList.add("full");
-        else if (pct >= 75) fill.classList.add("warn");
-        $("quotaText").textContent = `${formatBytes(usage)} usados de ${formatBytes(limit)} · Papelera: ${formatBytes(trashBytes)}`;
-      } else {
-        $("quotaPct").textContent = "Sin límite";
-        $("quotaText").textContent = `${formatBytes(usage)} usados · Papelera: ${formatBytes(trashBytes)}`;
-      }
+        if (limit > 0) {
+          const pct = Math.min(100, (usage / limit) * 100);
+          $("quotaPct").textContent = `${pct.toFixed(1)}%`;
+          const fill = $("quotaFill");
+          fill.style.width = `${pct}%`;
+          fill.classList.remove("warn", "full");
+          if (pct >= 90) fill.classList.add("full");
+          else if (pct >= 75) fill.classList.add("warn");
+          $("quotaText").textContent = `${formatBytes(usage)} usados de ${formatBytes(limit)} · Papelera: ${formatBytes(trashBytes)}`;
+        } else {
+          $("quotaPct").textContent = "Sin límite";
+          $("quotaText").textContent = `${formatBytes(usage)} usados · Papelera: ${formatBytes(trashBytes)}`;
+        }
+      } catch (_) {}
     }
 
     async function loadFiles() {
@@ -681,19 +684,23 @@
         return;
       }
       $("fileList").innerHTML = `<div class="card">Cargando ${trashMode ? "papelera" : "archivos"}...</div>`;
-      const q = encodeURIComponent(`trashed = ${trashMode ? "true" : "false"}`);
-      const res = await fetch(
-        `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=80&fields=files(id,name,mimeType,size,webViewLink,trashed,ownedByMe,quotaBytesUsed)`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        showBanner(data.error?.message || "Error al listar archivos.", true);
-        return;
+      try {
+        const q = encodeURIComponent(`trashed = ${trashMode ? "true" : "false"}`);
+        const res = await fetch(
+          `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=80&fields=files(id,name,mimeType,size,webViewLink,trashed,ownedByMe,quotaBytesUsed)`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          showBanner(data.error?.message || "Error al listar archivos.", true);
+          return;
+        }
+        filesCache = data.files || [];
+        if (!trashMode) $("statCount").textContent = filesCache.length;
+        renderFiles();
+      } catch (err) {
+        showBanner(`Error de red al cargar archivos: ${err.message}`, true);
       }
-      filesCache = data.files || [];
-      if (!trashMode) $("statCount").textContent = filesCache.length;
-      renderFiles();
     }
 
     window.setTrashed = async (fileId, trashed) => {
@@ -701,55 +708,67 @@
         requestAuth(true);
         return;
       }
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ trashed })
-      });
-      if (res.ok) {
-        showBanner(trashed ? "Movido a la papelera." : "Restaurado de la papelera.");
-        loadQuota();
-        loadFiles();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showBanner(err.error?.message || "No se pudo mover a papelera (probablemente el archivo no es tuyo).", true);
+      try {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ trashed })
+        });
+        if (res.ok) {
+          showBanner(trashed ? "Movido a la papelera." : "Restaurado de la papelera.");
+          loadQuota();
+          loadFiles();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.error?.message || "No se pudo mover a papelera (probablemente el archivo no es tuyo).", true);
+        }
+      } catch (err) {
+        showBanner(`Error al mover a papelera: ${err.message}`, true);
       }
     };
 
     window.deleteForever = async (fileId, name) => {
       if (!accessToken) return;
       if (!confirm(`¿Borrar "${name}" para siempre y liberar espacio?`)) return;
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${accessToken}` }
-      });
-      if (res.ok || res.status === 204) {
-        showBanner(`"${name}" eliminado definitivamente. Espacio actualizado.`);
-        loadQuota();
-        loadFiles();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showBanner(err.error?.message || "No se pudo borrar definitivamente.", true);
+      try {
+        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (res.ok || res.status === 204) {
+          showBanner(`"${name}" eliminado definitivamente. Espacio actualizado.`);
+          loadQuota();
+          loadFiles();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.error?.message || "No se pudo borrar definitivamente.", true);
+        }
+      } catch (err) {
+        showBanner(`Error al borrar: ${err.message}`, true);
       }
     };
 
     $("btnEmptyTrash").onclick = async () => {
       if (!accessToken || !filesCache.length) return;
       if (!confirm("¿Vaciar toda la papelera y eliminar esos archivos definitivamente?")) return;
-      const res = await fetch("https://www.googleapis.com/drive/v3/files/trash", {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${accessToken}` }
-      });
-      if (res.ok || res.status === 204) {
-        showBanner("Papelera vaciada. Espacio liberado.");
-        loadQuota();
-        loadFiles();
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showBanner(err.error?.message || "No se pudo vaciar la papelera.", true);
+      try {
+        const res = await fetch("https://www.googleapis.com/drive/v3/files/trash", {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${accessToken}` }
+        });
+        if (res.ok || res.status === 204) {
+          showBanner("Papelera vaciada. Espacio liberado.");
+          loadQuota();
+          loadFiles();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showBanner(err.error?.message || "No se pudo vaciar la papelera.", true);
+        }
+      } catch (err) {
+        showBanner(`Error al vaciar papelera: ${err.message}`, true);
       }
     };
 
@@ -849,30 +868,62 @@
 
     $("dropzone").onclick = () => $("fileInput").click();
     $("fileInput").onchange = async (e) => {
-      const file = e.target.files[0];
+      const file = e.target.files?.[0];
       if (!file) return;
+
       if (!accessToken) {
-        $("uploadStatus").textContent = "Conecta primero tu cuenta de Google.";
+        $("uploadStatus").textContent = "No hay sesión activa. Tocá Conectar arriba y probá de nuevo.";
+        requestAuth(true);
+        e.target.value = "";
         return;
       }
+
       $("uploadStatus").textContent = `Subiendo ${file.name}...`;
-      const meta = { name: file.name };
-      const form = new FormData();
-      form.append("metadata", new Blob([JSON.stringify(meta)], { type: "application/json" }));
-      form.append("file", file);
 
-      const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${accessToken}` },
-        body: form
-      });
+      try {
+        const meta = {
+          name: file.name,
+          mimeType: file.type || "application/octet-stream"
+        };
+        const form = new FormData();
+        form.append(
+          "metadata",
+          new Blob([JSON.stringify(meta)], { type: "application/json" }),
+          "metadata.json"
+        );
+        form.append(
+          "file",
+          new Blob([await file.arrayBuffer()], { type: file.type || "application/octet-stream" }),
+          file.name
+        );
 
-      if (res.ok) {
-        $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
-        loadQuota();
-        loadFiles();
-      } else {
-        $("uploadStatus").textContent = "Error al subir el archivo.";
+        const res = await fetch(
+          "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accessToken}` },
+            body: form
+          }
+        );
+
+        const data = await res.json().catch(() => ({}));
+
+        if (res.ok && data.id) {
+          $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
+          showBanner(`Archivo "${file.name}" subido a tu Drive.`);
+          loadQuota();
+          loadFiles();
+        } else {
+          const msg = data.error?.message || `Error HTTP ${res.status} al subir.`;
+          $("uploadStatus").textContent = msg;
+          showBanner(msg, true);
+        }
+      } catch (err) {
+        const msg = `Error al subir: ${err.message}`;
+        $("uploadStatus").textContent = msg;
+        showBanner(msg, true);
+      } finally {
+        e.target.value = "";
       }
     };
   </script>
