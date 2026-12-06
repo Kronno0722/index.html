@@ -458,7 +458,6 @@
         <div id="dropzone" class="dropzone">
           <strong>Toca para elegir un archivo</strong>
           <p>Se subirá directo a tu Google Drive conectado</p>
-          <input id="fileInput" type="file" hidden />
         </div>
         <p id="uploadStatus" class="file-sub" style="margin-top:10px;"></p>
       </div>
@@ -866,29 +865,30 @@
       loadFiles();
     };
 
-    function readFileWithReader(file) {
+    function readBytesSafe(file) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(new Blob([reader.result], { type: file.type || "application/octet-stream" }));
-        reader.onerror = () => reject(reader.error || new Error("No se pudo leer el archivo con FileReader."));
+        reader.onload = () => resolve(new Uint8Array(reader.result));
+        reader.onerror = () => reject(reader.error || new Error("No se pudieron leer los bytes."));
         reader.readAsArrayBuffer(file);
       });
     }
 
-    async function sendUpload(file, payloadPart) {
-      const meta = {
-        name: file.name,
-        mimeType: file.type || "application/octet-stream"
-      };
+    async function uploadBytesToDrive(fileName, mimeType, bytes) {
+      const meta = { name: fileName, mimeType };
       const form = new FormData();
       form.append(
         "metadata",
         new Blob([JSON.stringify(meta)], { type: "application/json" }),
         "metadata.json"
       );
-      form.append("file", payloadPart, file.name);
+      form.append(
+        "file",
+        new Blob([bytes], { type: mimeType }),
+        fileName
+      );
 
-      return fetch(
+      let res = await fetch(
         "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name",
         {
           method: "POST",
@@ -896,50 +896,80 @@
           body: form
         }
       );
+
+      if (!res.ok) {
+        const mediaRes = await fetch(
+          "https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id,name",
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": mimeType
+            },
+            body: bytes
+          }
+        );
+        if (mediaRes.ok) {
+          const created = await mediaRes.json().catch(() => ({}));
+          if (created.id) {
+            await fetch(`https://www.googleapis.com/drive/v3/files/${created.id}`, {
+              method: "PATCH",
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json"
+              },
+              body: JSON.stringify({ name: fileName })
+            }).catch(() => {});
+          }
+          return created;
+        }
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error?.message || `Error HTTP ${res.status}`);
+      }
+
+      return res.json();
     }
 
-    $("dropzone").onclick = () => $("fileInput").click();
-    $("fileInput").onchange = async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-
+    $("dropzone").onclick = () => {
       if (!accessToken) {
         $("uploadStatus").textContent = "No hay sesión activa. Tocá Conectar arriba y probá de nuevo.";
         requestAuth(true);
-        e.target.value = "";
         return;
       }
 
-      $("uploadStatus").textContent = `Subiendo ${file.name}...`;
+      const input = document.createElement("input");
+      input.type = "file";
+      input.style.display = "none";
+      document.body.appendChild(input);
 
-      try {
-        let res;
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        input.remove();
+        if (!file) return;
+
+        $("uploadStatus").textContent = `Leyendo y subiendo ${file.name}...`;
+
         try {
-          res = await sendUpload(file, file);
-        } catch (_) {
-          const fallbackBlob = await readFileWithReader(file);
-          res = await sendUpload(file, fallbackBlob);
-        }
+          const mimeType = file.type || "application/octet-stream";
+          const bytes = await readBytesSafe(file);
+          const data = await uploadBytesToDrive(file.name, mimeType, bytes);
 
-        const data = await res.json().catch(() => ({}));
-
-        if (res.ok && data.id) {
-          $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
-          showBanner(`Archivo "${file.name}" subido a tu Drive.`);
-          loadQuota();
-          loadFiles();
-        } else {
-          const msg = data.error?.message || `Error HTTP ${res.status} al subir.`;
+          if (data?.id) {
+            $("uploadStatus").textContent = `Listo: ${file.name} subido.`;
+            showBanner(`Archivo "${file.name}" subido a tu Drive.`);
+            loadQuota();
+            loadFiles();
+          } else {
+            throw new Error("Drive no devolvió ID de archivo.");
+          }
+        } catch (err) {
+          const msg = `Error al subir "${file.name}": ${err.message}`;
           $("uploadStatus").textContent = msg;
           showBanner(msg, true);
         }
-      } catch (err) {
-        const msg = `Chrome bloqueó la lectura del archivo (${err.message}). Probá elegirlo desde Descargas o Archivos locales.`;
-        $("uploadStatus").textContent = msg;
-        showBanner(msg, true);
-      } finally {
-        e.target.value = "";
-      }
+      };
+
+      input.click();
     };
   </script>
 </body>
